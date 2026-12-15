@@ -1,0 +1,7 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # Las pantallas usan muchos widgets con parámetros dinámicos;
+    # esta regla genera más ruido que valor aquí.
+    prefer_const_constructors_in_immutables: false

@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // ───────── Perfiles de empleados ─────────
+    match /users/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'employee';
+      // Cada quien edita su perfil, pero nadie puede cambiarse el rol.
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    // ───────── Pedidos ─────────
+    // Beta: todos los empleados autenticados ven todos los pedidos.
+    // Las escrituras solo permiten las transiciones del flujo normal:
+    //   Sin diseñador → En diseño → Diseño terminado → Entregado
+    // (y "soltar" un pedido que uno mismo tomó).
+    match /orders/{orderId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'client', 'phone', 'description', 'price', 'status',
+          'designerUid', 'designerName', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.status == 'Sin diseñador'
+        && request.resource.data.client is string
+        && request.resource.data.client.size() > 0
+        && request.resource.data.client.size() <= 120
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 1000
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() <= 40
+        && request.resource.data.price is number
+        && request.resource.data.price >= 0;
+
+      allow update: if signedIn() && (
+        // Tomar un pedido libre.
+        (resource.data.status == 'Sin diseñador'
+          && request.resource.data.status == 'En diseño'
+          && request.resource.data.designerUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'designerUid', 'designerName', 'claimedAt', 'updatedAt']))
+        ||
+        // Soltar un pedido propio.
+        (resource.data.status == 'En diseño'
+          && resource.data.designerUid == request.auth.uid
+          && request.resource.data.status == 'Sin diseñador'
+          && request.resource.data.designerUid == ''
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'designerUid', 'designerName', 'updatedAt']))
+        ||
+        // Terminar un diseño propio.
+        (resource.data.status == 'En diseño'
+          && resource.data.designerUid == request.auth.uid
+          && request.resource.data.status == 'Diseño terminado'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'finishedAt', 'updatedAt']))
+        ||
+        // Entregar un diseño terminado.
+        (resource.data.status == 'Diseño terminado'
+          && request.resource.data.status == 'Entregado'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'deliveredAt', 'updatedAt']))
+      );
+
+      allow delete: if false;
+    }
+
+    // ───────── Ventas ─────────
+    // Se pueden crear, pero no editar ni borrar (para conservar el historial).
+    match /sales/{saleId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'product', 'client', 'quantity', 'unitPrice', 'total',
+          'createdBy', 'sellerName', 'createdAt', 'year'
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.product is string
+        && request.resource.data.product.size() > 0
+        && request.resource.data.product.size() <= 120
+        && request.resource.data.client is string
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity >= 1
+        && request.resource.data.unitPrice is number
+        && request.resource.data.unitPrice >= 0
+        && request.resource.data.total == request.resource.data.quantity * request.resource.data.unitPrice;
+
+      allow update, delete: if false;
+    }
+  }
+}
